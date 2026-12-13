@@ -57,7 +57,7 @@ export default function PricingTiers() {
       if (isFree) {
         router.push(`/dashboard/${data.game_id}`)
       } else if (data.url) {
-        window.location.href = data.url // keep the button disabled while redirecting
+        window.location.assign(data.url) // keep the button disabled while redirecting
       } else {
         setError('Something went wrong. Please try again.')
         setLoading(null)

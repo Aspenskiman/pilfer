@@ -1,36 +1,69 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Pilfer
 
-## Getting Started
+White elephant gift exchange you play live: a big screen (the **stage**) shows the game,
+and everyone plays from their own phone. Open a gift or steal one, revenge turns when you
+get robbed, a lock on the third steal, and **The Pit**: trade your pick with anyone who
+hasn't gone yet, at any point in the game.
 
-First, run the development server:
+Live (temporary address): https://pilfer-lac.vercel.app
+Formerly called Jamble. The Supabase project and some Stripe names still say Jamble.
+
+## Stack
+
+- Next.js 16 (App Router) + React 19 + Tailwind 4, hosted on Vercel
+- Supabase: host sign-in, Postgres with row-level security, realtime, `gift-images` storage
+- Stripe Checkout for paid games (one price per game, see `constants/tiers.ts`)
+- Optional: Sentry (errors) and PostHog (analytics), both off until their keys are set
+
+## Run it locally
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm ci
+cp .env.example .env.local   # fill in the Supabase and Stripe test keys
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Checks before you push:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npx tsc --noEmit
+npm run lint
+npm run build
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## How a game works
 
-## Learn More
+| Screen | Path | Who |
+|---|---|---|
+| Landing, pricing | `/` | everyone |
+| Demo vs computer players | `/demo` | anyone, no account |
+| Host dashboard, new game | `/dashboard`, `/dashboard/new` | signed-in host |
+| Join with a code | `/join`, `/join/[code]` | players (no account, just a name) |
+| Add your gift | `/game/[code]/submit` | players |
+| Waiting room | `/game/[code]` | players |
+| Phone controller | `/game/[code]/play` | players |
+| Big screen | `/game/[code]/stage` | host's laptop or TV |
+| Recap | `/game/[code]/recap` | everyone, once the host opens it |
 
-To learn more about Next.js, take a look at the following resources:
+All game rules live in Postgres functions (`pilfer_*`), so phones can't cheat. Clients can
+only read; every write goes through a function that checks the player's session token.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Database
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Run these in the Supabase SQL editor, in order, on a new project:
 
-## Deploy on Vercel
+1. `supabase/schema.sql`
+2. `supabase/migrations/001_pilfer_schema_update.sql` through `004_launch_hardening.sql`
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Each migration is safe to re-run. 004 is applied to the live `jamble` project (Nov 13 2026).
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Branches and deploys
+
+- `launch` is what Vercel serves in production. Merging to `launch` deploys.
+- `master` is the GitHub default branch but was behind `launch` as of Dec 2026.
+- Work on a feature branch and open a pull request into `launch`.
+
+## Launching
+
+`LAUNCH.md` is the step-by-step runbook: env vars, Stripe webhook, Supabase auth URLs, and a
+rehearsal checklist to run with real phones before inviting people.

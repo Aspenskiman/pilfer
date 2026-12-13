@@ -98,9 +98,11 @@ export default function StagePage({
   }, [game?.current_turn_player_id])
 
   const currentTurnPlayer = players.find((p) => p.id === game?.current_turn_player_id) ?? null
+  // Next person who still has a pick to use. During a revenge chain the player on
+  // the move has already used theirs, so "next" is not simply turn_order + 1.
   const onDeckPlayer =
     players
-      .filter((p) => (p.turn_order ?? 0) > (currentTurnPlayer?.turn_order ?? 0))
+      .filter((p) => p.role === 'participant' && !p.turn_taken && p.turn_order != null && p.id !== currentTurnPlayer?.id)
       .sort((a, b) => (a.turn_order ?? 0) - (b.turn_order ?? 0))[0] ?? null
 
   const holderIds = new Set(gifts.map((g) => g.current_holder).filter(Boolean))

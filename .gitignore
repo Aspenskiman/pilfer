@@ -43,3 +43,6 @@ next-env.d.ts
 # local-only folders
 supabase/.temp/
 image/
+
+# example env is safe to commit (no real values)
+!.env.example
