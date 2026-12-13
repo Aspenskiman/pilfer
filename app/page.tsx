@@ -16,12 +16,13 @@ const STEPS = [
     body: 'Each player snaps a photo of their gift and says how the winner will get it. Gifts stay wrapped until game time.',
   },
   {
-    title: 'Open, steal, lock',
-    body: 'Put the stage on a big screen or shared call. Players take turns from their phones. Three steals and a gift is locked for good.',
+    title: 'Open, steal, lock, trade',
+    body: 'Put the stage on a big screen or shared call. Players take turns from their phones, steal, and trade their spot in line whenever they like.',
   },
 ]
 
 const FEATURES = [
+  ['Trade your pick, any time', 'Want to go last? Buy the spot. Players swap places in the order all game long, and every deal hits the big screen.'],
   ['Your phone is the controller', 'A full-screen "your turn" moment, then one tap to open or steal.'],
   ['A stage for the whole room', 'Every open, steal and lock plays out live on the shared screen.'],
   ['The rules run themselves', 'Turn order, revenge turns, the three-steal lock and no instant steal-backs are all enforced for you.'],
@@ -54,6 +55,7 @@ const OCCASIONS = [
 ]
 
 const FAQ = [
+  ['How does trading picks work?', 'Anyone who has not had their turn yet can offer to swap places in the order with anyone else who has not, at any point in the game. You name the price (a coffee, lunch, your best karaoke). If they say yes, the picks swap and the whole room sees the trade alert. Prices are bragging rights, not payments; Pilfer never moves money between players.'],
   ['Do players need an account?', 'No. Only the host signs up. Players join with a link or code and a name.'],
   ['Can I try it before hosting?', 'Yes. The demo is a short game against four computer players. No account needed.'],
   ['Do players ever pay?', 'Never. The host picks a plan for the game; players and spectators are always free.'],
@@ -91,8 +93,9 @@ export default function Home() {
               Steal the good gift.
             </h1>
             <p className="mt-6 max-w-xl text-lg leading-relaxed text-tusk/80 sm:text-xl">
-              Pilfer is the White Elephant gift swap, run as a live game. You host. Everyone plays
-              from their phone, and the big screen shows every open, every steal and every grudge.
+              Pilfer is the White Elephant gift swap, run as a live game. Everyone plays from their
+              phone, the big screen shows every steal and every grudge, and anyone can trade their
+              spot in line, all game long.
             </p>
             <div className="mt-8 flex flex-col gap-4 sm:flex-row">
               <Link href="/signup" className="pf-btn pf-btn-lg pf-btn-loot">
@@ -167,6 +170,40 @@ export default function Home() {
                   The third steal locks a gift for good. Whoever is holding it keeps it.
                 </p>
               </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* The hook: trading picks */}
+      <section className="mx-auto max-w-6xl px-5 py-20 sm:px-6">
+        <div className="grid items-center gap-10 lg:grid-cols-[1.1fr_0.9fr]">
+          <div>
+            <p className="pf-chip pf-chip-quiet w-fit !border-mint !text-mint">Only in Pilfer</p>
+            <h2 className="pf-display mt-4 text-5xl text-tusk sm:text-6xl">Trade your pick.</h2>
+            <p className="mt-5 max-w-xl text-lg leading-relaxed text-tusk/80">
+              Every other White Elephant game just takes turns. Pilfer has a trading floor. Stuck
+              going second? Offer the last pick a coffee. Holding the last pick? Make them pay for
+              it. Anyone who hasn&apos;t gone yet can deal with anyone else who hasn&apos;t, from the
+              first turn to the last.
+            </p>
+            <ul className="mt-6 space-y-2 text-lg font-medium text-tusk/85">
+              <li>🤝 Offers are private until a deal closes.</li>
+              <li>🔁 Counter, accept or say no thanks.</li>
+              <li>🚨 Every closed deal stops the game with a trade alert on every screen.</li>
+            </ul>
+            <Link href="/demo" className="pf-btn pf-btn-lg pf-btn-loot mt-8 inline-flex">
+              Try a trade in the demo
+            </Link>
+          </div>
+          <div className="pf-paper mx-auto w-full max-w-md overflow-hidden text-center !bg-mint" aria-hidden="true">
+            <div className="pf-stripes h-8 border-b-[3px] border-ink" />
+            <div className="px-8 pb-9 pt-6">
+              <div className="text-7xl">🤝</div>
+              <div className="pf-display mt-3 text-6xl text-ink">Trade alert!</div>
+              <p className="mt-3 text-lg font-bold leading-snug text-ink/85">
+                Priya takes pick 9 and Dan takes pick 2. The price: 🍕 lunch on me.
+              </p>
             </div>
           </div>
         </div>

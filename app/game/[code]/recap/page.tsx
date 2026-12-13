@@ -100,6 +100,17 @@ export default function RecapPage({
   // Locked gifts
   const lockedGifts = gifts.filter((g) => g.is_locked)
 
+  // Dealmaker: who closed the most pick trades (either side of the deal)
+  const tradeActions = actions.filter((a) => a.action_type === 'trade')
+  const dealsByPlayer: Record<string, number> = {}
+  for (const a of tradeActions) {
+    for (const id of [a.actor_id, a.target_player_id]) {
+      if (id) dealsByPlayer[id] = (dealsByPlayer[id] ?? 0) + 1
+    }
+  }
+  const dealmakerEntry = Object.entries(dealsByPlayer).sort((a, b) => b[1] - a[1])[0]
+  const dealmaker = dealmakerEntry ? players.find((p) => p.id === dealmakerEntry[0]) ?? null : null
+
   // Player breakdown
   const participants = players.filter((p) => p.role === 'participant')
   const spectators = players.filter((p) => p.role === 'spectator')
@@ -205,6 +216,24 @@ export default function RecapPage({
               </>
             ) : (
               <p className="text-tusk/55 font-medium">No steals this game</p>
+            )}
+          </div>
+
+          {/* Dealmaker */}
+          <div className="pf-panel p-5">
+            <p className="text-sm font-extrabold text-mint mb-2">
+              Dealmaker
+            </p>
+            {dealmaker && dealmakerEntry ? (
+              <>
+                <p className="pf-display text-tusk text-3xl">{dealmaker.display_name}</p>
+                <p className="text-mint text-sm font-semibold mt-1">
+                  {dealmakerEntry[1]} {dealmakerEntry[1] === 1 ? 'trade' : 'trades'} closed
+                  {tradeActions.length > 1 ? ` (${tradeActions.length} in the whole game)` : ''}
+                </p>
+              </>
+            ) : (
+              <p className="text-tusk/55 font-medium">Nobody traded a pick. Next time, try The Pit.</p>
             )}
           </div>
 

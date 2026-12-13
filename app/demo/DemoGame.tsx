@@ -13,7 +13,8 @@ import { PageShell, TopBar } from '@/components/brand/Shell'
  * A complete game of Pilfer against four computer players, running entirely in
  * the browser. Nothing is saved and no account is needed. The rules match the
  * real game: open or steal, a revenge turn for whoever was robbed, no stealing
- * a gift straight back, and a lock on the third steal.
+ * a gift straight back, a lock on the third steal, and trading picks with
+ * anyone who hasn't gone yet, at any point in the game.
  */
 
 const MAX_STEALS = 3
@@ -30,8 +31,9 @@ type Gift = {
   steals: number
   locked: boolean
 }
-type Shout = { kind: 'steal' | 'lock'; text: string }
-type FeedItem = { id: number; text: string; tone: 'open' | 'steal' | 'lock' }
+type Shout = { kind: 'steal' | 'lock' | 'trade'; text: string }
+type FeedItem = { id: number; text: string; tone: 'open' | 'steal' | 'lock' | 'trade' }
+type Offer = { bot: string; terms: string }
 type State = {
   phase: 'intro' | 'playing' | 'done'
   players: Player[]
@@ -45,6 +47,10 @@ type State = {
   shout: (Shout & { id: number }) | null
   newest: string | null // gift that was just opened or just moved
   tick: number
+  sent: Offer | null // your offer, waiting on a bot
+  incoming: Offer | null // a bot's offer, waiting on you
+  botOffered: boolean // bots make one offer per game
+  deals: number
 }
 type Action =
   | { type: 'start' }
@@ -52,11 +58,15 @@ type Action =
   | { type: 'steal'; giftId: string }
   | { type: 'bot'; roll: number; pick: number }
   | { type: 'clearShout'; id: number }
+  | { type: 'offer'; bot: string; terms: string }
+  | { type: 'botAnswer'; roll: number }
+  | { type: 'botOffer'; pick: number; terms: string }
+  | { type: 'answer'; accept: boolean }
 
 const PLAYERS: Player[] = [
   { id: 'maya', name: 'Maya', bot: true },
-  { id: YOU, name: 'You', bot: false },
   { id: 'dan', name: 'Dan', bot: true },
+  { id: YOU, name: 'You', bot: false },
   { id: 'priya', name: 'Priya', bot: true },
   { id: 'sam', name: 'Sam', bot: true },
 ]
@@ -83,6 +93,57 @@ function freshState(phase: State['phase']): State {
     shout: null,
     newest: null,
     tick: 0,
+    sent: null,
+    incoming: null,
+    botOffered: false,
+    deals: 0,
+  }
+}
+
+/** What you can offer a bot for their pick, and how tempting each one is. */
+const DEMO_OFFERS = [
+  { terms: '☕ A coffee', appeal: 0.35 },
+  { terms: '🍕 Lunch on me', appeal: 0.6 },
+  { terms: '🍪 Homemade cookies', appeal: 0.5 },
+  { terms: '🤝 I owe you one', appeal: 0.2 },
+] as const
+
+const pickOf = (s: State, id: string) => s.players.findIndex((p) => p.id === id) + 1
+
+/** Still holding a pick: hasn't had a turn yet and isn't the one moving right now. */
+function canTrade(s: State, id: string): boolean {
+  const idx = s.players.findIndex((p) => p.id === id)
+  return (
+    s.phase === 'playing' &&
+    idx >= s.turnIdx &&
+    id !== s.current &&
+    !s.gifts.some((g) => g.holder === id)
+  )
+}
+
+/** Drop offers that no longer make sense because someone's turn came up. */
+function tidyOffers(s: State): State {
+  const sent = s.sent && canTrade(s, YOU) && canTrade(s, s.sent.bot) ? s.sent : null
+  const incoming = s.incoming && canTrade(s, YOU) && canTrade(s, s.incoming.bot) ? s.incoming : null
+  return sent === s.sent && incoming === s.incoming ? s : { ...s, sent, incoming }
+}
+
+function doTrade(s: State, bot: string, terms: string): State {
+  const a = s.players.findIndex((p) => p.id === YOU)
+  const b = s.players.findIndex((p) => p.id === bot)
+  if (a < 0 || b < 0 || !canTrade(s, YOU) || !canTrade(s, bot)) return { ...s, sent: null, incoming: null }
+  const players = [...s.players]
+  ;[players[a], players[b]] = [players[b], players[a]]
+  const text = `You take pick ${b + 1} and ${nameOf(s, bot)} takes pick ${a + 1}. The price: ${terms.toLowerCase()}.`
+  return {
+    ...s,
+    players,
+    sent: null,
+    incoming: null,
+    deals: s.deals + 1,
+    shout: { id: s.tick, kind: 'trade', text },
+    feed: pushFeed(s, `Trade: you and ${nameOf(s, bot)} swapped picks`, 'trade'),
+    tick: s.tick + 1,
   }
 }
 
@@ -161,9 +222,42 @@ function reducer(s: State, a: Action): State {
     case 'clearShout':
       return s.shout && s.shout.id === a.id ? { ...s, shout: null } : s
     case 'open':
-      return s.phase === 'playing' && s.current === YOU ? doOpen(s, a.giftId) : s
+      return s.phase === 'playing' && s.current === YOU ? tidyOffers(doOpen(s, a.giftId)) : s
     case 'steal':
-      return s.phase === 'playing' && s.current === YOU ? doSteal(s, a.giftId) : s
+      return s.phase === 'playing' && s.current === YOU ? tidyOffers(doSteal(s, a.giftId)) : s
+    case 'offer':
+      return canTrade(s, YOU) && canTrade(s, a.bot) && !s.sent ? { ...s, sent: { bot: a.bot, terms: a.terms } } : s
+    case 'botAnswer': {
+      if (!s.sent) return s
+      const appeal = DEMO_OFFERS.find((o) => o.terms === s.sent!.terms)?.appeal ?? 0.4
+      // Bots know a later pick is worth more, so they ask more to give one up.
+      const theyGoLater = pickOf(s, s.sent.bot) > pickOf(s, YOU)
+      const yes = a.roll < appeal - (theyGoLater ? 0.15 : -0.25)
+      if (yes) return doTrade(s, s.sent.bot, s.sent.terms)
+      return {
+        ...s,
+        sent: null,
+        feed: pushFeed(s, `${nameOf(s, s.sent.bot)} turned down ${s.sent.terms.toLowerCase()}`, 'trade'),
+        tick: s.tick + 1,
+      }
+    }
+    case 'botOffer': {
+      if (s.botOffered || s.incoming || !canTrade(s, YOU)) return s
+      const bots = s.players.filter((p) => p.bot && canTrade(s, p.id))
+      if (!bots.length) return s
+      const bot = bots[Math.floor(a.pick * bots.length)]
+      return { ...s, botOffered: true, incoming: { bot: bot.id, terms: a.terms } }
+    }
+    case 'answer':
+      if (!s.incoming) return s
+      return a.accept
+        ? doTrade(s, s.incoming.bot, s.incoming.terms)
+        : {
+            ...s,
+            incoming: null,
+            feed: pushFeed(s, `You turned down ${nameOf(s, s.incoming.bot)}`, 'trade'),
+            tick: s.tick + 1,
+          }
     case 'bot': {
       if (s.phase !== 'playing' || s.current === YOU) return s
       const targets = stealable(s, s.current)
@@ -173,9 +267,9 @@ function reducer(s: State, a: Action): State {
       const wantsSteal = targets.length > 0 && s.chain < 3 && a.roll < (yours.length ? 0.65 : 0.45)
       if (wantsSteal || wrapped.length === 0) {
         const pool = yours.length && a.roll < 0.4 ? yours : targets
-        if (pool.length) return doSteal(s, pool[Math.floor(a.pick * pool.length)].id)
+        if (pool.length) return tidyOffers(doSteal(s, pool[Math.floor(a.pick * pool.length)].id))
       }
-      return wrapped.length ? doOpen(s, wrapped[Math.floor(a.pick * wrapped.length)].id) : s
+      return wrapped.length ? tidyOffers(doOpen(s, wrapped[Math.floor(a.pick * wrapped.length)].id)) : s
     }
   }
 }
@@ -200,6 +294,28 @@ export function DemoGame() {
     const t = setTimeout(() => dispatch({ type: 'bot', roll: Math.random(), pick: Math.random() }), 1500)
     return () => clearTimeout(t)
   }, [s.phase, s.current, s.shout, s.tick])
+
+  // A bot answers your offer after a moment of thought.
+  const sentKey = s.sent ? `${s.sent.bot}:${s.sent.terms}` : null
+  useEffect(() => {
+    if (!sentKey) return
+    const t = setTimeout(() => dispatch({ type: 'botAnswer', roll: Math.random() }), 1400)
+    return () => clearTimeout(t)
+  }, [sentKey])
+
+  // Once per game, a bot tries to buy your pick.
+  useEffect(() => {
+    if (s.phase !== 'playing' || s.botOffered || s.turnIdx < 1 || s.current === YOU) return
+    const t = setTimeout(() => {
+      const terms = DEMO_OFFERS[Math.floor(Math.random() * DEMO_OFFERS.length)].terms
+      dispatch({ type: 'botOffer', pick: Math.random(), terms })
+    }, 1200)
+    return () => clearTimeout(t)
+  }, [s.phase, s.botOffered, s.turnIdx, s.current])
+
+  const iCanTrade = canTrade(s, YOU)
+  const tradePartners = s.players.filter((p) => p.bot && canTrade(s, p.id))
+  const [offerTo, setOfferTo] = useState<string | null>(null)
 
   const wrapped = s.gifts.filter((g) => !g.opened)
   const opened = s.gifts.filter((g) => g.opened)
@@ -230,12 +346,16 @@ export function DemoGame() {
               <h1 className="pf-display text-5xl sm:text-6xl">Play a quick game</h1>
               <p className="mt-4 max-w-xl text-lg leading-relaxed text-ink/75">
                 Five players, five wrapped gifts. You are up against Maya, Dan, Priya and Sam, who
-                are all computer players and none of whom can be trusted.
+                are all computer players and none of whom can be trusted. You pick third.
               </p>
               <ul className="mt-5 space-y-2 text-lg font-medium text-ink/85">
                 <li>On your turn, open a wrapped gift or steal one that is already open.</li>
                 <li>If someone steals from you, you go again right away.</li>
                 <li>The third steal locks a gift for good.</li>
+                <li>
+                  <strong>Trade your pick</strong> with anyone who hasn&apos;t gone yet, at any point in the
+                  game. Bribes encouraged.
+                </li>
               </ul>
               <div className="mt-7 flex flex-wrap items-end gap-1 sm:gap-2" aria-hidden="true">
                 {[0, 1, 2, 3, 4].map((i) => (
@@ -285,6 +405,96 @@ export function DemoGame() {
               </p>
             </div>
 
+            {/* Pick order */}
+            <ol className="mt-4 flex flex-wrap gap-2" aria-label="Pick order">
+              {s.players.map((p, i) => {
+                const used = !canTrade(s, p.id) && p.id !== s.current
+                return (
+                  <li
+                    key={p.id}
+                    className={`flex items-center gap-1.5 rounded-full border-2 px-2.5 py-1 text-sm font-extrabold ${
+                      p.id === s.current
+                        ? 'border-loot bg-loot text-ink'
+                        : p.id === YOU
+                          ? 'border-mint text-mint'
+                          : used
+                            ? 'border-tusk/10 text-tusk/35'
+                            : 'border-tusk/25 text-tusk/80'
+                    }`}
+                  >
+                    <span>{i + 1}</span>
+                    <span>{p.id === YOU ? 'You' : p.name}</span>
+                  </li>
+                )
+              })}
+            </ol>
+
+            {/* A bot wants your pick */}
+            {s.incoming && (
+              <div className="pf-pop mt-4 rounded-3xl border-[3px] border-ink bg-mint p-4 text-ink">
+                <p className="text-sm font-extrabold text-ink/70">Offer for your pick</p>
+                <p className="mt-1 text-lg font-extrabold">
+                  {nameOf(s, s.incoming.bot)} wants your pick {pickOf(s, YOU)} and gives you pick{' '}
+                  {pickOf(s, s.incoming.bot)}. They offer: {s.incoming.terms.toLowerCase()}.
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <button onClick={() => dispatch({ type: 'answer', accept: true })} className="pf-btn pf-btn-sm pf-btn-loot">
+                    Deal
+                  </button>
+                  <button onClick={() => dispatch({ type: 'answer', accept: false })} className="pf-btn pf-btn-sm pf-btn-plain">
+                    No thanks
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Trade your pick */}
+            {iCanTrade && !s.incoming && tradePartners.length > 0 && s.phase === 'playing' && (
+              <div className="mt-4 rounded-3xl border-2 border-mint/60 bg-alley p-4">
+                {s.sent ? (
+                  <p className="font-extrabold text-tusk">
+                    Waiting on {nameOf(s, s.sent.bot)}… you offered {s.sent.terms.toLowerCase()}.
+                  </p>
+                ) : (
+                  <>
+                    <p className="font-extrabold text-tusk">
+                      🤝 You pick {pickOf(s, YOU)}. Want a different spot?{' '}
+                      <span className="font-medium text-tusk/60">Later picks see more gifts first.</span>
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {tradePartners.map((p) => (
+                        <button
+                          key={p.id}
+                          onClick={() => setOfferTo(offerTo === p.id ? null : p.id)}
+                          className={`rounded-full border-2 px-3 py-1.5 text-sm font-extrabold transition-colors ${
+                            offerTo === p.id ? 'border-ink bg-mint text-ink' : 'border-mint/60 text-mint'
+                          }`}
+                        >
+                          {p.name}&apos;s pick {pickOf(s, p.id)}
+                        </button>
+                      ))}
+                    </div>
+                    {offerTo && canTrade(s, offerTo) && (
+                      <div className="pf-pop mt-3 grid grid-cols-2 gap-2">
+                        {DEMO_OFFERS.map((o) => (
+                          <button
+                            key={o.terms}
+                            onClick={() => {
+                              dispatch({ type: 'offer', bot: offerTo, terms: o.terms })
+                              setOfferTo(null)
+                            }}
+                            className="rounded-2xl border-[2.5px] border-ink bg-tusk px-3 py-2 text-left text-sm font-extrabold text-ink active:bg-loot"
+                          >
+                            Offer {o.terms.toLowerCase()}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
             {/* The end */}
             {s.phase === 'done' && (
               <div className="pf-paper pf-pop mb-6 mt-6 overflow-hidden">
@@ -294,6 +504,11 @@ export function DemoGame() {
                   <h2 className="pf-display text-4xl sm:text-5xl">
                     {mine ? `You went home with the ${mine.name.toLowerCase()}.` : 'That is the game.'}
                   </h2>
+                  {s.deals > 0 && (
+                    <p className="mt-3 text-lg font-medium text-ink/75">
+                      You closed {s.deals} {s.deals === 1 ? 'trade' : 'trades'}. Dealmaker.
+                    </p>
+                  )}
                   {mostStolen.steals > 0 && (
                     <p className="mt-3 text-lg font-medium text-ink/75">
                       Most fought-over gift: {mostStolen.name.toLowerCase()}, stolen {mostStolen.steals}{' '}
@@ -424,7 +639,9 @@ export function DemoGame() {
                   <li
                     key={f.id}
                     className={`rounded-full border-2 px-4 py-1.5 text-sm font-bold ${i === 0 ? 'pf-pop' : 'opacity-60'} ${
-                      f.tone === 'steal'
+                      f.tone === 'trade'
+                        ? 'border-mint/80 bg-mint/25'
+                        : f.tone === 'steal'
                         ? 'border-redhanded/70 bg-redhanded/25'
                         : f.tone === 'lock'
                           ? 'border-loot/70 bg-loot/20'

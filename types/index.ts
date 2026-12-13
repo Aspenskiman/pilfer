@@ -82,7 +82,8 @@ export type Trade = {
   proposer_turn: number | null
   receiver_turn: number | null
   parent_trade_id: string | null
-  status: 'pending' | 'accepted' | 'rejected'
+  status: 'pending' | 'accepted' | 'declined' | 'countered' | 'cancelled' | 'expired'
+  responded_at: string | null
   created_at: string
 }
 

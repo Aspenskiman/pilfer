@@ -15,16 +15,26 @@ import { GiftBox } from '@/components/brand/GiftBox'
 import { Logo } from '@/components/brand/Logo'
 import { Avatar } from '@/components/brand/Avatar'
 import { StatusScreen } from '@/components/brand/Shell'
+import { ThePit } from '@/components/game/ThePit'
+import { useMyTrades } from '@/hooks/useMyTrades'
+import { TRADE_ALERT_PREFIX, buzz, feedKind } from '@/lib/trades'
 
 function getFeedEventStyle(event: FeedEvent): React.CSSProperties {
-  if (event.content?.includes('stole'))
-    return { backgroundColor: 'rgba(255, 79, 100, 0.28)', border: '2px solid rgba(255, 79, 100, 0.7)' }
-  if (event.content?.includes('opened'))
-    return { backgroundColor: 'rgba(79, 224, 181, 0.16)', border: '2px solid rgba(79, 224, 181, 0.45)' }
-  if (event.content?.includes('locked forever'))
-    return { backgroundColor: 'rgba(245, 184, 65, 0.22)', border: '2px solid rgba(245, 184, 65, 0.7)' }
-  return { backgroundColor: 'rgba(255, 255, 255, 0.05)', border: '1px solid rgba(255, 255, 255, 0.05)' }
+  switch (feedKind(event)) {
+    case 'trade':
+      return { backgroundColor: 'rgba(79, 224, 181, 0.28)', border: '2px solid rgba(79, 224, 181, 0.9)' }
+    case 'steal':
+      return { backgroundColor: 'rgba(255, 79, 100, 0.28)', border: '2px solid rgba(255, 79, 100, 0.7)' }
+    case 'open':
+      return { backgroundColor: 'rgba(79, 224, 181, 0.16)', border: '2px solid rgba(79, 224, 181, 0.45)' }
+    case 'lock':
+      return { backgroundColor: 'rgba(245, 184, 65, 0.22)', border: '2px solid rgba(245, 184, 65, 0.7)' }
+    default:
+      return { backgroundColor: 'rgba(255, 255, 255, 0.05)', border: '1px solid rgba(255, 255, 255, 0.05)' }
+  }
 }
+
+type Shout = { id: string; kind: 'steal' | 'lock' | 'trade'; text: string }
 
 const EMOJIS = ['🎁', '😱', '😂', '🔥', '👀', '💀'] as const
 const TAUNTS = ["Bold move...", "You won't steal mine 😤", "Classic."] as const
@@ -41,8 +51,8 @@ export default function PlayPage({
   const [openPickerVisible, setOpenPickerVisible] = useState(false)
   const [stealSheetOpen, setStealSheetOpen] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const [stealAnnouncement, setStealAnnouncement] = useState<string | null>(null)
-  const [lockAnnouncement, setLockAnnouncement] = useState<string | null>(null)
+  const [shout, setShout] = useState<Shout | null>(null)
+  const [tab, setTab] = useState<'feed' | 'pit'>('feed')
   const feedBottomRef = useRef<HTMLDivElement>(null)
 
   // Bootstrap: resolve join code → gameId
@@ -64,6 +74,8 @@ export default function PlayPage({
   const gifts = useGifts(gameId)
   const feedEvents = useFeedEvents(gameId)
   const { currentPlayer, sessionToken } = useCurrentPlayer(players)
+  const { trades, refresh: refreshTrades } = useMyTrades(gameId, currentPlayer?.id ?? null, sessionToken)
+  const offersForMe = trades.filter((t) => t.status === 'pending' && t.receiver_id === currentPlayer?.id).length
 
   // Auto-scroll feed to bottom on new events
   useEffect(() => {
@@ -77,18 +89,23 @@ export default function PlayPage({
     return () => clearTimeout(t)
   }, [errorMsg])
 
-  // Steal / lock announcements
+  // Steal / lock / trade announcements. A closed trade holds every screen for a beat.
   const lastFeedEvent = feedEvents[feedEvents.length - 1]
   useEffect(() => {
-    if (!lastFeedEvent || lastFeedEvent.event_type !== 'narrative') return
-    if (lastFeedEvent.content?.includes('stole')) {
-      setStealAnnouncement(lastFeedEvent.content)
-      setTimeout(() => setStealAnnouncement(null), 4000)
-    } else if (lastFeedEvent.content?.includes('locked forever')) {
-      setLockAnnouncement(lastFeedEvent.content)
-      setTimeout(() => setLockAnnouncement(null), 4000)
-    }
-  }, [lastFeedEvent?.id])
+    const kind = feedKind(lastFeedEvent)
+    if (!lastFeedEvent || (kind !== 'steal' && kind !== 'lock' && kind !== 'trade')) return
+    const text = (lastFeedEvent.content ?? '').replace(TRADE_ALERT_PREFIX, '').trim()
+    setShout({ id: lastFeedEvent.id, kind, text })
+    if (kind === 'trade') buzz([120, 80, 120, 80, 200])
+    const t = setTimeout(() => setShout((s) => (s?.id === lastFeedEvent.id ? null : s)), kind === 'trade' ? 4000 : 3500)
+    return () => clearTimeout(t)
+  }, [lastFeedEvent?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Long buzz when your turn comes up.
+  const myTurnNow = !!currentPlayer && game?.current_turn_player_id === currentPlayer.id
+  useEffect(() => {
+    if (myTurnNow) buzz([200, 100, 200])
+  }, [myTurnNow])
 
   // Redirect to recap when host unlocks it
   useEffect(() => {
@@ -169,21 +186,18 @@ export default function PlayPage({
           </div>
         )}
 
-        {/* Steal / lock announcement overlay */}
+        {/* Steal / lock / trade announcement overlay */}
         <AnimatePresence>
-          {(stealAnnouncement || lockAnnouncement) && (
+          {shout && (
             <motion.div
-              key={stealAnnouncement ? 'steal' : 'lock'}
+              key={shout.id}
               initial={{ opacity: 0, scale: 0.8 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 1.1 }}
               transition={{ duration: 0.3 }}
-              className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60"
             >
-              <Announcement
-                kind={stealAnnouncement ? 'steal' : 'lock'}
-                text={stealAnnouncement ?? lockAnnouncement ?? ''}
-              />
+              <Announcement kind={shout.kind} text={shout.text} />
             </motion.div>
           )}
         </AnimatePresence>
@@ -342,21 +356,18 @@ export default function PlayPage({
         </div>
       )}
 
-      {/* Steal / lock announcement overlay */}
+      {/* Steal / lock / trade announcement overlay */}
       <AnimatePresence>
-        {(stealAnnouncement || lockAnnouncement) && (
+        {shout && (
           <motion.div
-            key={stealAnnouncement ? 'steal' : 'lock'}
+            key={shout.id}
             initial={{ opacity: 0, scale: 0.8 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 1.1 }}
             transition={{ duration: 0.3 }}
-            className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60"
           >
-            <Announcement
-              kind={stealAnnouncement ? 'steal' : 'lock'}
-              text={stealAnnouncement ?? lockAnnouncement ?? ''}
-            />
+            <Announcement kind={shout.kind} text={shout.text} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -417,7 +428,61 @@ export default function PlayPage({
         </div>
       )}
 
-      {/* Scrollable live feed */}
+      {/* Feed | The Pit */}
+      {!isSpectator && game.status === 'active' && currentPlayer && (
+        <div className="grid grid-cols-2 gap-2 border-b-2 border-tusk/10 bg-midnight px-4 py-2 shrink-0" role="tablist">
+          <button
+            role="tab"
+            aria-selected={tab === 'feed'}
+            onClick={() => setTab('feed')}
+            className={`min-h-11 rounded-full border-2 text-sm font-extrabold transition-colors ${
+              tab === 'feed' ? 'border-ink bg-tusk text-ink' : 'border-tusk/20 text-tusk/70'
+            }`}
+          >
+            Live feed
+          </button>
+          <button
+            role="tab"
+            aria-selected={tab === 'pit'}
+            onClick={() => setTab('pit')}
+            className={`relative min-h-11 rounded-full border-2 text-sm font-extrabold transition-colors ${
+              tab === 'pit' ? 'border-ink bg-mint text-ink' : 'border-mint/50 text-mint'
+            }`}
+          >
+            🤝 Trade your pick
+            {offersForMe > 0 && (
+              <span className="pf-pop absolute -right-1 -top-1 flex h-6 min-w-6 items-center justify-center rounded-full border-2 border-ink bg-redhanded px-1 text-xs text-ink">
+                {offersForMe}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* An offer lands while you're watching the feed */}
+      {tab === 'feed' && offersForMe > 0 && (
+        <button
+          onClick={() => setTab('pit')}
+          className="pf-pop mx-4 mt-3 rounded-2xl border-[3px] border-ink bg-loot px-4 py-2.5 text-left font-extrabold text-ink shrink-0"
+        >
+          Someone wants your pick. Tap to see the offer.
+        </button>
+      )}
+
+      {tab === 'pit' && currentPlayer && !isSpectator && game.status === 'active' ? (
+        <div className="flex-1 overflow-y-auto px-4 py-4">
+          <ThePit
+            game={game}
+            players={players}
+            me={currentPlayer}
+            sessionToken={sessionToken}
+            trades={trades}
+            refresh={refreshTrades}
+            onError={setErrorMsg}
+          />
+        </div>
+      ) : (
+      /* Scrollable live feed */
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
         {feedEvents.length === 0 && (
           <p className="text-center text-tusk/45 text-sm font-medium mt-8">
@@ -444,6 +509,7 @@ export default function PlayPage({
         })}
         <div ref={feedBottomRef} />
       </div>
+      )}
 
       {/* Sticky bottom — taunts + emoji bar */}
       <div className="sticky bottom-0 bg-alley border-t-[3px] border-ink shrink-0">

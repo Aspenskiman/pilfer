@@ -14,16 +14,25 @@ import { Announcement } from '@/components/brand/Announcement'
 import { GiftBox } from '@/components/brand/GiftBox'
 import { Avatar } from '@/components/brand/Avatar'
 import { StatusScreen } from '@/components/brand/Shell'
+import { useTrades } from '@/hooks/useTrades'
+import { TRADE_ALERT_PREFIX, feedKind, ordinal } from '@/lib/trades'
 
 function getFeedEventStyle(event: FeedEvent): React.CSSProperties {
-  if (event.content?.includes('stole'))
-    return { backgroundColor: 'rgba(255, 79, 100, 0.28)', border: '2px solid rgba(255, 79, 100, 0.7)' }
-  if (event.content?.includes('opened'))
-    return { backgroundColor: 'rgba(79, 224, 181, 0.16)', border: '2px solid rgba(79, 224, 181, 0.45)' }
-  if (event.content?.includes('locked forever'))
-    return { backgroundColor: 'rgba(245, 184, 65, 0.22)', border: '2px solid rgba(245, 184, 65, 0.7)' }
-  return { backgroundColor: 'rgba(255, 255, 255, 0.05)' }
+  switch (feedKind(event)) {
+    case 'trade':
+      return { backgroundColor: 'rgba(79, 224, 181, 0.28)', border: '2px solid rgba(79, 224, 181, 0.9)' }
+    case 'steal':
+      return { backgroundColor: 'rgba(255, 79, 100, 0.28)', border: '2px solid rgba(255, 79, 100, 0.7)' }
+    case 'open':
+      return { backgroundColor: 'rgba(79, 224, 181, 0.16)', border: '2px solid rgba(79, 224, 181, 0.45)' }
+    case 'lock':
+      return { backgroundColor: 'rgba(245, 184, 65, 0.22)', border: '2px solid rgba(245, 184, 65, 0.7)' }
+    default:
+      return { backgroundColor: 'rgba(255, 255, 255, 0.05)' }
+  }
 }
+
+type Shout = { id: string; kind: 'steal' | 'lock' | 'trade'; text: string }
 
 export default function StagePage({
   params,
@@ -36,8 +45,7 @@ export default function StagePage({
   const [gameId, setGameId] = useState<string | null>(null)
   const [userId, setUserId] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const [stealAnnouncement, setStealAnnouncement] = useState<string | null>(null)
-  const [lockAnnouncement, setLockAnnouncement] = useState<string | null>(null)
+  const [shout, setShout] = useState<Shout | null>(null)
   const [hostActionMode, setHostActionMode] = useState<'open' | 'steal' | null>(null)
   const feedBottomRef = useRef<HTMLDivElement>(null)
 
@@ -66,19 +74,20 @@ export default function StagePage({
   const players = usePlayers(gameId)
   const gifts = useGifts(gameId)
   const feedEvents = useFeedEvents(gameId)
+  const trades = useTrades(gameId)
+  const dealsInTheWorks = trades.filter((t) => t.status === 'pending').length
+  const dealsDone = trades.filter((t) => t.status === 'accepted').length
 
-  // Steal / lock announcements
+  // Steal / lock / trade announcements
   const lastFeedEvent = feedEvents[feedEvents.length - 1]
   useEffect(() => {
-    if (!lastFeedEvent || lastFeedEvent.event_type !== 'narrative') return
-    if (lastFeedEvent.content?.includes('stole')) {
-      setStealAnnouncement(lastFeedEvent.content)
-      setTimeout(() => setStealAnnouncement(null), 4000)
-    } else if (lastFeedEvent.content?.includes('locked forever')) {
-      setLockAnnouncement(lastFeedEvent.content)
-      setTimeout(() => setLockAnnouncement(null), 4000)
-    }
-  }, [lastFeedEvent?.id])
+    const kind = feedKind(lastFeedEvent)
+    if (!lastFeedEvent || (kind !== 'steal' && kind !== 'lock' && kind !== 'trade')) return
+    const text = (lastFeedEvent.content ?? '').replace(TRADE_ALERT_PREFIX, '').trim()
+    setShout({ id: lastFeedEvent.id, kind, text })
+    const t = setTimeout(() => setShout((s) => (s?.id === lastFeedEvent.id ? null : s)), 4000)
+    return () => clearTimeout(t)
+  }, [lastFeedEvent?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Redirect to recap when host unlocks it
   useEffect(() => {
@@ -195,21 +204,20 @@ export default function StagePage({
         </div>
       )}
 
-      {/* Steal / lock announcement overlay */}
+      {/* Steal / lock / trade announcement overlay */}
       <AnimatePresence>
-        {(stealAnnouncement || lockAnnouncement) && (
+        {shout && (
           <motion.div
-            key={stealAnnouncement ? 'steal' : 'lock'}
+            key={shout.id}
             initial={{ opacity: 0, scale: 0.8 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 1.1 }}
             transition={{ duration: 0.3 }}
-            className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none"
+            className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none bg-ink/50"
           >
-            <Announcement
-              kind={stealAnnouncement ? 'steal' : 'lock'}
-              text={stealAnnouncement ?? lockAnnouncement ?? ''}
-            />
+            <div className={shout.kind === 'trade' ? 'scale-125' : ''}>
+              <Announcement kind={shout.kind} text={shout.text} />
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -279,9 +287,16 @@ export default function StagePage({
 
       {/* ── LEFT COLUMN — Players ──────────────────────────────── */}
       <div className="w-1/5 border-r-2 border-tusk/10 bg-midnight/70 flex flex-col min-w-0">
-        <h2 className="px-4 py-4 text-lg font-extrabold text-tusk shrink-0">
-          The crew
+        <h2 className="px-4 pt-4 text-lg font-extrabold text-tusk shrink-0">
+          Pick order
         </h2>
+        <p className="px-4 pb-3 text-xs font-bold text-mint shrink-0">
+          {dealsInTheWorks > 0
+            ? `🤝 ${dealsInTheWorks} ${dealsInTheWorks === 1 ? 'deal' : 'deals'} in the works`
+            : dealsDone > 0
+              ? `🤝 ${dealsDone} ${dealsDone === 1 ? 'trade' : 'trades'} so far`
+              : '🤝 Trading is open'}
+        </p>
         <ul className="flex-1 overflow-y-auto divide-y divide-tusk/5">
           {[...players]
             .sort((a, b) => {
@@ -304,6 +319,12 @@ export default function StagePage({
                 ].join(' ')}
               >
                 <span className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`w-7 shrink-0 text-right text-sm font-extrabold ${player.turn_taken ? 'text-tusk/30 line-through' : 'text-mint'}`}
+                    title={player.turn_order != null ? `${ordinal(player.turn_order)} pick` : undefined}
+                  >
+                    {player.turn_order ?? ''}
+                  </span>
                   <Avatar name={player.display_name} size={30} />
                   <span className={`truncate font-bold ${player.role === 'spectator' ? 'text-tusk/50' : 'text-tusk'}`}>
                     {player.display_name}

@@ -53,9 +53,9 @@ only read; every write goes through a function that checks the player's session 
 Run these in the Supabase SQL editor, in order, on a new project:
 
 1. `supabase/schema.sql`
-2. `supabase/migrations/001_pilfer_schema_update.sql` through `004_launch_hardening.sql`
+2. `supabase/migrations/001_pilfer_schema_update.sql` through `005_the_pit.sql`
 
-Each migration is safe to re-run. 004 is applied to the live `jamble` project (Nov 13 2026).
+Each migration is safe to re-run. 004 is applied to the live `jamble` project (Nov 13 2026). 005 (pick trading) is not applied yet; apply it before deploying code that uses it.
 
 ## Branches and deploys
 

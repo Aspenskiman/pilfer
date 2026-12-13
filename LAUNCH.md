@@ -9,6 +9,10 @@ browser yet — the rehearsal in step 6 is the first real test.
 2. **Migration — DONE Nov 13, 2026.** `004_launch_hardening.sql` was applied to
    the `jamble` Supabase project and verified with a rolled-back self-test
    (join cap, forged tokens, turn order, steal-back, delivery privacy).
+   **Migration 005 — NOT YET APPLIED.** `005_the_pit.sql` adds pick trading (The Pit).
+   Apply it to the `jamble` project *before* deploying the code that uses it, or the
+   "Trade your pick" tab will show errors. It only adds tables, columns and functions,
+   and is safe to re-run.
 3. **Storage bucket — DONE.** `gift-images` is upload-only for clients, 8 MB
    limit, images only.
 4. **Environment variables (Vercel → Settings → Environment Variables)**
